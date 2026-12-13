@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 from typing import Iterable
 
 import chromadb
@@ -16,11 +17,15 @@ _collection = _client.get_or_create_collection(
     name=COLLECTION_NAME,
     metadata={"hnsw:space": "cosine"},
 )
-_model = SentenceTransformer(EMBED_MODEL_NAME)
+
+
+@lru_cache(maxsize=1)
+def _embedding_model() -> SentenceTransformer:
+    return SentenceTransformer(EMBED_MODEL_NAME)
 
 
 def embed(texts: Iterable[str]) -> list[list[float]]:
-    return _model.encode(list(texts), normalize_embeddings=True).tolist()
+    return _embedding_model().encode(list(texts), normalize_embeddings=True).tolist()
 
 
 def add_documents(chunks: list[dict]) -> int:
@@ -35,8 +40,13 @@ def add_documents(chunks: list[dict]) -> int:
 
 
 def query(text: str, k: int = 4) -> list[dict]:
+    if k < 1:
+        return []
+    available = count()
+    if not available:
+        return []
     q_emb = embed([text])
-    res = _collection.query(query_embeddings=q_emb, n_results=k)
+    res = _collection.query(query_embeddings=q_emb, n_results=min(k, available))
     out: list[dict] = []
     docs = (res.get("documents") or [[]])[0]
     metas = (res.get("metadatas") or [[]])[0]
